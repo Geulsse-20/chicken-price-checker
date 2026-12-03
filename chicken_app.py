@@ -3,6 +3,7 @@
 
 chicken_model.py가 저장한 모델을 불러와 3가지 기능을 제공한다.
     A. 적정 치킨 가격 계산
+    B. 가격 인상 적정성 판정
 
 참고: 과제 예시 코드(github.com/cgsong0730/ds_and_ai, assignment/ex_auto_logistic_app.py)의
       모델 불러오기·입력값 검사 구조를 참고함.
@@ -27,6 +28,11 @@ COST_LABELS = {
     "feed_import_index": "사료곡물 수입물가",
     "ai_outbreaks": "조류독감 발생 건수",
 }
+
+# 실제 인상률과 원가 기반 적정 인상률의 차이(%p)에 따른 판정 기준
+JUDGE_OK = 5.0
+JUDGE_WARN = 10.0
+
 
 # ---------------------------------------------------------------- 입력 도우미
 def read_number(prompt, min_value=None, max_value=None, allow_blank=False, default=None):
@@ -74,6 +80,14 @@ def predict_row(bundle, row):
     return float(bundle["model"].predict(X)[0])
 
 
+def judge(diff):
+    if diff <= JUDGE_OK:
+        return "원가 범위 내 인상"
+    if diff <= JUDGE_WARN:
+        return "주의 - 원가보다 다소 큰 인상"
+    return "원가로 설명되지 않는 인상"
+
+
 # ---------------------------------------------------------------- 기능 A
 def feature_fair_price(bundle):
     """A. 선택한 달의 원가로 예측한 적정 치킨 지수와 적정 가격을 계산한다."""
@@ -97,6 +111,34 @@ def feature_fair_price(bundle):
         print(f"  → 원가 기준 적정 가격은 약 {fair_price:,.0f}원입니다. (실제 {price:,.0f}원)")
 
 
+# ---------------------------------------------------------------- 기능 B
+def feature_judge_increase(bundle):
+    """B. 인상 전후 가격을 원가 기반 적정 인상률과 비교해 판정한다."""
+    data = bundle["data"]
+    print("\n[기능 B] 가격 인상 적정성 판정")
+    before_price = read_number("인상 전 가격(원): ", min_value=1, max_value=1_000_000)
+    after_price = read_number("인상 후 가격(원): ", min_value=1, max_value=1_000_000)
+    before_row = read_ym("인상 전 가격을 받던 연월", data)
+    after_row = read_ym("인상된 연월", data)
+    if after_row["ym"] <= before_row["ym"]:
+        print("  인상된 연월은 인상 전 연월보다 뒤여야 합니다.")
+        return
+
+    actual_rate = (after_price - before_price) / before_price * 100
+    pred_before = predict_row(bundle, before_row)
+    pred_after = predict_row(bundle, after_row)
+    fair_rate = (pred_after - pred_before) / pred_before * 100
+    diff = actual_rate - fair_rate
+
+    print(f"\n  기간: {before_row['ym']:%Y-%m} → {after_row['ym']:%Y-%m}")
+    print(f"  - 실제 인상률:           {actual_rate:+.1f}%")
+    print(f"  - 원가 기반 적정 인상률: {fair_rate:+.1f}%")
+    print(f"  - 차이:                  {diff:+.1f}%p")
+    print(f"  ▶ 판정: {judge(diff)}")
+    print(f"  (적정 인상률 기준 가격: {before_price * (1 + fair_rate / 100):,.0f}원)")
+    print("  ※ 판정은 원가 요인만 고려한 참고 정보이며, 담합 여부를 증명하지 않습니다.")
+
+
 # ---------------------------------------------------------------- 메인
 def main():
     if not MODEL_PATH.exists():
@@ -113,6 +155,7 @@ def main():
 
     menu = {
         "1": ("적정 치킨 가격 계산", feature_fair_price),
+        "2": ("가격 인상 적정성 판정", feature_judge_increase),
     }
     while True:
         print("\n[메뉴]")
@@ -126,7 +169,7 @@ def main():
         if choice in menu:
             menu[choice][1](bundle)
         else:
-            print("  0~1 중에서 선택해 주세요.")
+            print("  0~2 중에서 선택해 주세요.")
 
 
 if __name__ == "__main__":
