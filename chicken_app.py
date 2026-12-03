@@ -4,6 +4,7 @@
 chicken_model.py가 저장한 모델을 불러와 3가지 기능을 제공한다.
     A. 적정 치킨 가격 계산
     B. 가격 인상 적정성 판정
+    C. 원가 변동 시나리오 시뮬레이션
 
 참고: 과제 예시 코드(github.com/cgsong0730/ds_and_ai, assignment/ex_auto_logistic_app.py)의
       모델 불러오기·입력값 검사 구조를 참고함.
@@ -139,6 +140,52 @@ def feature_judge_increase(bundle):
     print("  ※ 판정은 원가 요인만 고려한 참고 정보이며, 담합 여부를 증명하지 않습니다.")
 
 
+# ---------------------------------------------------------------- 기능 C
+def feature_scenario(bundle):
+    """C. 원가 변동을 가정했을 때 적정 치킨 지수가 얼마나 변하는지 계산한다."""
+    data = bundle["data"]
+    base = data.iloc[-1]
+    print("\n[기능 C] 원가 변동 시나리오 시뮬레이션")
+    print(f"기준: 최신 데이터 {base['ym']:%Y년 %m월}")
+    print("각 원가 요인의 변화율(%)을 입력하세요. 변화가 없으면 Enter.")
+
+    scenario = base.copy()
+    changed = []
+    for col in bundle["cost_columns"]:
+        if col == "ai_outbreaks":
+            count = read_number(f"  {COST_LABELS[col]} (현재 {base[col]:.0f}건, Enter: 유지): ",
+                                min_value=0, max_value=10_000, allow_blank=True)
+            if count is not None:
+                changed.append(f"{COST_LABELS[col]} {count:.0f}건")
+                for name in [col] + [f"{col}_lag{l}" for l in bundle["lags"]]:
+                    scenario[name] = count
+            continue
+        rate = read_number(f"  {COST_LABELS[col]} 변화율 %: ", min_value=-90, max_value=500,
+                           allow_blank=True)
+        if rate:
+            changed.append(f"{COST_LABELS[col]} {rate:+.0f}%")
+            # 변화가 몇 달간 이어졌다고 가정하고 시차 변수에도 같은 비율을 적용
+            for name in [col] + [f"{col}_lag{l}" for l in bundle["lags"]]:
+                scenario[name] = base[name] * (1 + rate / 100)
+
+    if not changed:
+        print("  입력한 변화가 없습니다.")
+        return
+
+    pred_base = predict_row(bundle, base)
+    pred_new = predict_row(bundle, scenario)
+    rate = (pred_new - pred_base) / pred_base * 100
+
+    print(f"\n  시나리오: {', '.join(changed)}")
+    print(f"  - 적정 치킨 지수: {pred_base:.2f} → {pred_new:.2f}")
+    print(f"  ▶ 이 경우 적정 인상 폭은 약 {rate:+.1f}%입니다.")
+
+    price = read_number("\n  현재 치킨 가격(원)을 입력하면 적정 가격을 계산합니다 (Enter: 건너뛰기): ",
+                        min_value=1, max_value=1_000_000, allow_blank=True)
+    if price is not None:
+        print(f"  → {price:,.0f}원 → 약 {price * (1 + rate / 100):,.0f}원")
+
+
 # ---------------------------------------------------------------- 메인
 def main():
     if not MODEL_PATH.exists():
@@ -156,6 +203,7 @@ def main():
     menu = {
         "1": ("적정 치킨 가격 계산", feature_fair_price),
         "2": ("가격 인상 적정성 판정", feature_judge_increase),
+        "3": ("원가 변동 시나리오 시뮬레이션", feature_scenario),
     }
     while True:
         print("\n[메뉴]")
@@ -169,7 +217,7 @@ def main():
         if choice in menu:
             menu[choice][1](bundle)
         else:
-            print("  0~2 중에서 선택해 주세요.")
+            print("  0~3 중에서 선택해 주세요.")
 
 
 if __name__ == "__main__":
